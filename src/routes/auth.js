@@ -86,129 +86,262 @@ function mapAffiliateResponse(row) {
 }
 
 // POST /api/auth/register
-router.post('/register', async (req, res) => {
-  try {
-    const {
-      fullName,
-      email,
-      password,
-      phone,
-      companyOrBrand,
-      referredByCode,
-      trafficSources,
-      websiteOrSocialUrl,
-      payoutMethod,
-      upiId,
-      bankAccountHolder,
-      bankAccountNumber,
-      ifscCode,
-      paypalEmail,
-      taxIdOrPan,
-      acceptTerms,
-    } = req.body;
+// router.post('/register', async (req, res) => {
+//   try {
+//     const {
+//       fullName,
+//       email,
+//       password,
+//       phone,
+//       companyOrBrand,
+//       referredByCode,
+//       trafficSources,
+//       websiteOrSocialUrl,
+//       payoutMethod,
+//       upiId,
+//       bankAccountHolder,
+//       bankAccountNumber,
+//       ifscCode,
+//       paypalEmail,
+//       taxIdOrPan,
+//       acceptTerms,
+//     } = req.body;
 
-    if (!fullName || !email || !password) {
-      return res.status(400).json({ message: 'fullName, email, and password are required' });
-    }
-    if (String(password).length < 8) {
-      return res.status(400).json({ message: 'Password must be at least 8 characters' });
-    }
-    if (!acceptTerms) {
-      return res.status(400).json({ message: 'You must accept the affiliate program terms' });
-    }
+//     if (!fullName || !email || !password) {
+//       return res.status(400).json({ message: 'fullName, email, and password are required' });
+//     }
+//     if (String(password).length < 8) {
+//       return res.status(400).json({ message: 'Password must be at least 8 characters' });
+//     }
+//     if (!acceptTerms) {
+//       return res.status(400).json({ message: 'You must accept the affiliate program terms' });
+//     }
 
-    const normalizedEmail = String(email).trim().toLowerCase();
+//     const normalizedEmail = String(email).trim().toLowerCase();
 
-    const [existingRows] = await pool.execute(
-      'SELECT id FROM affiliates WHERE email = ? LIMIT 1',
-      [normalizedEmail]
-    );
-    if (existingRows.length > 0) {
-      return res.status(409).json({ message: 'An affiliate account with this email already exists' });
-    }
+//     const [existingRows] = await pool.execute(
+//       'SELECT id FROM affiliates WHERE email = ? LIMIT 1',
+//       [normalizedEmail]
+//     );
+//     if (existingRows.length > 0) {
+//       return res.status(409).json({ message: 'An affiliate account with this email already exists' });
+//     }
 
-    let referredBy = null;
-    if (referredByCode) {
-      const [parentRows] = await pool.execute(
-        'SELECT id FROM affiliates WHERE referral_code = ? AND status = ? LIMIT 1',
-        [String(referredByCode).trim().toUpperCase(), 'active']
-      );
-      if (parentRows.length > 0) {
-        referredBy = parentRows[0].id;
-      }
-    }
+//     let referredBy = null;
+//     if (referredByCode) {
+//       const [parentRows] = await pool.execute(
+//         'SELECT id FROM affiliates WHERE referral_code = ? AND status = ? LIMIT 1',
+//         [String(referredByCode).trim().toUpperCase(), 'active']
+//       );
+//       if (parentRows.length > 0) {
+//         referredBy = parentRows[0].id;
+//       }
+//     }
 
-    let referralCode = buildReferralCode(fullName);
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      const [codeRows] = await pool.execute(
-        'SELECT id FROM affiliates WHERE referral_code = ? LIMIT 1',
-        [referralCode]
-      );
-      if (codeRows.length === 0) break;
-      referralCode = buildReferralCode(fullName);
-    }
+//     let referralCode = buildReferralCode(fullName);
+//     for (let attempt = 0; attempt < 10; attempt += 1) {
+//       const [codeRows] = await pool.execute(
+//         'SELECT id FROM affiliates WHERE referral_code = ? LIMIT 1',
+//         [referralCode]
+//       );
+//       if (codeRows.length === 0) break;
+//       referralCode = buildReferralCode(fullName);
+//     }
 
-    const passwordHash = await bcrypt.hash(String(password), 12);
-    const defaultRate = Number(process.env.DEFAULT_COMMISSION_RATE || 10);
-    const status = process.env.AUTO_APPROVE_AFFILIATES === 'true' ? 'active' : 'pending';
-    const cleanBankDigits = String(bankAccountNumber || '').replace(/\D/g, '');
-    const bankAccountLast4 = cleanBankDigits ? cleanBankDigits.slice(-4) : '';
-    const method = ['upi', 'bank', 'paypal'].includes(payoutMethod) ? payoutMethod : 'upi';
-    const sourcesJson = JSON.stringify(parseTrafficSources(trafficSources));
+//     const passwordHash = await bcrypt.hash(String(password), 12);
+//     const defaultRate = Number(process.env.DEFAULT_COMMISSION_RATE || 10);
+//     const status = process.env.AUTO_APPROVE_AFFILIATES === 'true' ? 'active' : 'pending';
+//     const cleanBankDigits = String(bankAccountNumber || '').replace(/\D/g, '');
+//     const bankAccountLast4 = cleanBankDigits ? cleanBankDigits.slice(-4) : '';
+//     const method = ['upi', 'bank', 'paypal'].includes(payoutMethod) ? payoutMethod : 'upi';
+//     const sourcesJson = JSON.stringify(parseTrafficSources(trafficSources));
 
-    const [result] = await pool.execute(
-      `INSERT INTO affiliates (
-        full_name, email, password_hash, phone, company_or_brand,
-        referral_code, referred_by, traffic_sources, website_or_social_url,
-        commission_rate_percent, status, terms_accepted_at,
-        payout_method, upi_id, bank_account_holder, bank_account_last4,
-        ifsc_code, paypal_email, tax_id_or_pan
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        String(fullName).trim(),
-        normalizedEmail,
-        passwordHash,
-        phone ? String(phone).trim() : '',
-        companyOrBrand ? String(companyOrBrand).trim() : '',
-        referralCode,
-        referredBy,
-        sourcesJson,
-        websiteOrSocialUrl ? String(websiteOrSocialUrl).trim() : '',
-        Number.isFinite(defaultRate) ? defaultRate : 10,
-        status,
-        method,
-        upiId ? String(upiId).trim().toLowerCase() : '',
-        bankAccountHolder ? String(bankAccountHolder).trim() : '',
-        bankAccountLast4,
-        ifscCode ? String(ifscCode).trim().toUpperCase() : '',
-        paypalEmail ? String(paypalEmail).trim().toLowerCase() : '',
-        taxIdOrPan ? String(taxIdOrPan).trim().toUpperCase() : '',
-      ]
-    );
+//     const [result] = await pool.execute(
+//       `INSERT INTO affiliates (
+//         full_name, email, password_hash, phone, company_or_brand,
+//         referral_code, referred_by, traffic_sources, website_or_social_url,
+//         commission_rate_percent, status, terms_accepted_at,
+//         payout_method, upi_id, bank_account_holder, bank_account_last4,
+//         ifsc_code, paypal_email, tax_id_or_pan
+//       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?)`,
+//       [
+//         String(fullName).trim(),
+//         normalizedEmail,
+//         passwordHash,
+//         phone ? String(phone).trim() : '',
+//         companyOrBrand ? String(companyOrBrand).trim() : '',
+//         referralCode,
+//         referredBy,
+//         sourcesJson,
+//         websiteOrSocialUrl ? String(websiteOrSocialUrl).trim() : '',
+//         Number.isFinite(defaultRate) ? defaultRate : 10,
+//         status,
+//         method,
+//         upiId ? String(upiId).trim().toLowerCase() : '',
+//         bankAccountHolder ? String(bankAccountHolder).trim() : '',
+//         bankAccountLast4,
+//         ifscCode ? String(ifscCode).trim().toUpperCase() : '',
+//         paypalEmail ? String(paypalEmail).trim().toLowerCase() : '',
+//         taxIdOrPan ? String(taxIdOrPan).trim().toUpperCase() : '',
+//       ]
+//     );
 
-    const [rows] = await pool.execute(
-      'SELECT * FROM affiliates WHERE id = ? LIMIT 1',
-      [result.insertId]
-    );
-    const affiliate = rows[0];
-    const token = signToken(affiliate);
+//     const [rows] = await pool.execute(
+//       'SELECT * FROM affiliates WHERE id = ? LIMIT 1',
+//       [result.insertId]
+//     );
+//     const affiliate = rows[0];
+//     const token = signToken(affiliate);
 
-    return res.status(201).json({
-      message:
-        status === 'active'
-          ? 'Affiliate account created and active'
-          : 'Affiliate registration submitted for approval',
-      token,
-      affiliate: mapAffiliateResponse(affiliate),
-    });
-  } catch (err) {
-    if (err.code === 'ER_DUP_ENTRY') {
-      return res.status(409).json({ message: 'Email or referral code already exists' });
-    }
-    console.error('Register error:', err);
-    return res.status(500).json({ message: 'Failed to register affiliate' });
+//     return res.status(201).json({
+//       message:
+//         status === 'active'
+//           ? 'Affiliate account created and active'
+//           : 'Affiliate registration submitted for approval',
+//       token,
+//       affiliate: mapAffiliateResponse(affiliate),
+//     });
+//   } catch (err) {
+//     if (err.code === 'ER_DUP_ENTRY') {
+//       return res.status(409).json({ message: 'Email or referral code already exists' });
+//     }
+//     console.error('Register error:', err);
+//     return res.status(500).json({ message: 'Failed to register affiliate' });
+//   }
+// });
+
+router.post('/register', async(req, res)=>{
+  const {
+    fullName,
+    email,
+    password,
+    phone,
+    companyOrBrand,
+    referredByCode,
+    trafficSources,
+    websiteOrSocialUrl,
+    payoutMethod,
+    upiId,
+    bankAccountHolder,
+    bankAccountNumber,
+    ifscCode,
+    paypalEmail,
+    taxIdOrPan,
+    acceptTerms,
+  } = req.body || {};
+  
+  const normalizedEmail = req.body?.email
+    ? String(req.body.email).trim().toLowerCase()
+    : '';
+  // Inside POST /api/auth/register
+const conn = await pool.getConnection();
+try {
+  const [existingUsers] = await conn.execute(
+    'SELECT id FROM users WHERE email = ? LIMIT 1',
+    [normalizedEmail]
+  );
+  if (existingUsers.length > 0) {
+    return res.status(409).json({ message: 'An affiliate account with this email already exists' });
   }
-});
+
+  let referredByAffiliateId = null;
+  if (referredByCode) {
+    const [parentRows] = await conn.execute(
+      'SELECT id FROM affiliates WHERE referral_code = ? AND status = ? LIMIT 1',
+      [String(referredByCode).trim().toUpperCase(), 'active']
+    );
+    if (parentRows.length > 0) {
+      referredByAffiliateId = parentRows[0].id;
+    }
+  }
+
+  let referralCode = buildReferralCode(fullName);
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const [codeRows] = await conn.execute(
+      'SELECT id FROM affiliates WHERE referral_code = ? LIMIT 1',
+      [referralCode]
+    );
+    if (codeRows.length === 0) break;
+    referralCode = buildReferralCode(fullName);
+  }
+
+  const passwordHash = await bcrypt.hash(String(password), 12);
+  const defaultRate = Number(process.env.DEFAULT_COMMISSION_RATE || 10);
+  const status = process.env.AUTO_APPROVE_AFFILIATES === 'true' ? 'active' : 'pending';
+  const cleanBankDigits = String(bankAccountNumber || '').replace(/\D/g, '');
+  const bankAccountLast4 = cleanBankDigits ? cleanBankDigits.slice(-4) : '';
+  const method = ['upi', 'bank', 'paypal'].includes(payoutMethod) ? payoutMethod : 'upi';
+  const sourcesJson = JSON.stringify(parseTrafficSources(trafficSources));
+
+  await conn.beginTransaction();
+
+  const [userResult] = await conn.execute(
+    `INSERT INTO users (full_name, email, password_hash, phone, role)
+     VALUES (?, ?, ?, ?, 'affiliate')`,
+    [String(fullName).trim(), normalizedEmail, passwordHash, phone ? String(phone).trim() : '']
+  );
+
+  const userId = userResult.insertId;
+
+  const [affResult] = await conn.execute(
+    `INSERT INTO affiliates (
+      user_id, company_or_brand, referral_code, referred_by_affiliate_id,
+      traffic_sources, website_or_social_url, commission_rate_percent, status,
+      terms_accepted_at, payout_method, upi_id, bank_account_holder,
+      bank_account_last4, ifsc_code, paypal_email, tax_id_or_pan
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      userId,
+      companyOrBrand ? String(companyOrBrand).trim() : '',
+      referralCode,
+      referredByAffiliateId,
+      sourcesJson,
+      websiteOrSocialUrl ? String(websiteOrSocialUrl).trim() : '',
+      Number.isFinite(defaultRate) ? defaultRate : 10,
+      status,
+      method,
+      upiId ? String(upiId).trim().toLowerCase() : '',
+      bankAccountHolder ? String(bankAccountHolder).trim() : '',
+      bankAccountLast4,
+      ifscCode ? String(ifscCode).trim().toUpperCase() : '',
+      paypalEmail ? String(paypalEmail).trim().toLowerCase() : '',
+      taxIdOrPan ? String(taxIdOrPan).trim().toUpperCase() : '',
+    ]
+  );
+
+  await conn.commit();
+
+  const [rows] = await conn.execute(
+    `SELECT a.*, u.full_name, u.email, u.phone, u.last_login_at
+     FROM affiliates a
+     INNER JOIN users u ON u.id = a.user_id
+     WHERE a.id = ? LIMIT 1`,
+    [affResult.insertId]
+  );
+
+  const affiliate = rows[0];
+  const token = signToken(affiliate);
+
+  return res.status(201).json({
+    message:
+      status === 'active'
+        ? 'Affiliate account created and active'
+        : 'Affiliate registration submitted for approval',
+    token,
+    affiliate: mapAffiliateResponse(affiliate),
+  });
+} catch (err) {
+  await conn.rollback();
+  if (err.code === 'ER_DUP_ENTRY') {
+    return res.status(409).json({ message: 'Email or referral code already exists' });
+  }
+  console.error('Register error:', err);
+  return res.status(500).json({ message: 'Failed to register affiliate' });
+} finally {
+  conn.release();
+}
+
+})
 
 // POST /api/auth/login
 router.post('/login', async (req, res) => {
